@@ -42,6 +42,8 @@ create table if not exists public.payment_reminders (
   target text,
   pay_for text,
   price numeric,
+  price_currency text,
+  price_unit text,
   due_date date,
   status public.reminder_status not null default 'pending',
   last_notified_at timestamptz,
@@ -52,7 +54,9 @@ create table if not exists public.payment_reminders (
 );
 
 alter table public.payment_reminders
-  add column if not exists price numeric;
+  add column if not exists price numeric,
+  add column if not exists price_currency text,
+  add column if not exists price_unit text;
 
 create index if not exists payment_reminders_status_due_idx
   on public.payment_reminders (status, due_date);

@@ -12,9 +12,9 @@ describe("reminderNeedsPayment", () => {
     expect(reminderNeedsPayment("pending", null)).toBe(false);
   });
 
-  it("formats Notion prices in euros", () => {
-    expect(formatReminderPrice(32)).toBe("€32.00");
-    expect(formatReminderPrice(19.4)).toBe("€19.40");
+  it("formats Notion prices with the stored currency", () => {
+    expect(formatReminderPrice(32, "EUR")).toBe("€32.00");
+    expect(formatReminderPrice(25, "USD", "мес")).toBe("$25.00/мес");
     expect(formatReminderPrice(null)).toBeNull();
   });
 });

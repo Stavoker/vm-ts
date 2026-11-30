@@ -9,6 +9,8 @@ export type PaymentReminder = {
   target: string | null;
   pay_for: string | null;
   price: number | null;
+  price_currency: string | null;
+  price_unit: string | null;
   due_date: string | null;
   status: ReminderStatus;
   last_notified_at: string | null;
@@ -24,5 +26,7 @@ export type NotionPaymentItem = {
   target: string | null;
   payFor: string | null;
   price: number | null;
+  price_currency: string | null;
+  price_unit: string | null;
   dueDate: string | null;
 };
