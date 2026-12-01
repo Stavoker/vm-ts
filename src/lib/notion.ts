@@ -1,4 +1,9 @@
 import type { NotionPaymentItem, ReminderKind } from "@/lib/reminder-types";
+import {
+  currencyFromNotionNumberFormat,
+  parseReminderPrice,
+  type ReminderPriceParts,
+} from "@/lib/reminder-price";
 
 const NOTION_VERSION = "2022-06-28";
 
@@ -74,37 +79,32 @@ function getDate(
   return null;
 }
 
-function parsePriceValue(raw: unknown): number | null {
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-  if (typeof raw !== "string") return null;
-  const match = raw.replace(/\s/g, "").replace(",", ".").match(/-?\d+(?:\.\d+)?/);
-  if (!match) return null;
-  const value = Number(match[0]);
-  return Number.isFinite(value) ? value : null;
-}
-
-function getNumber(
+function getPrice(
   properties: Record<string, NotionProperty>,
   names: string[],
-): number | null {
+  numberFormats: Record<string, string> = {},
+): ReminderPriceParts | null {
   for (const name of names) {
     const prop = properties[name];
     if (!prop) continue;
+    const fallback = currencyFromNotionNumberFormat(numberFormats[name]);
     if (prop.type === "number") {
-      const value = parsePriceValue(prop.number);
-      if (value != null) return value;
+      const parsed = parseReminderPrice(prop.number, fallback);
+      if (parsed) return parsed;
     }
     if (prop.type === "formula") {
-      const value = parsePriceValue(prop.formula?.number ?? prop.formula?.string);
-      if (value != null) return value;
+      const parsed =
+        parseReminderPrice(prop.formula?.string, fallback) ||
+        parseReminderPrice(prop.formula?.number, fallback);
+      if (parsed) return parsed;
     }
     if (prop.type === "rich_text") {
-      const value = parsePriceValue(plainText(prop.rich_text));
-      if (value != null) return value;
+      const parsed = parseReminderPrice(plainText(prop.rich_text), fallback);
+      if (parsed) return parsed;
     }
     if (prop.type === "title") {
-      const value = parsePriceValue(plainText(prop.title));
-      if (value != null) return value;
+      const parsed = parseReminderPrice(plainText(prop.title), fallback);
+      if (parsed) return parsed;
     }
   }
   return null;
@@ -220,9 +220,35 @@ async function findChildDatabaseId(pageId: string): Promise<string | null> {
   return null;
 }
 
-async function querySourceDatabase(sourceId: string): Promise<NotionPage[]> {
+async function getDatabaseNumberFormats(databaseId: string): Promise<Record<string, string>> {
   try {
-    return await queryDatabase(sourceId);
+    const response = await fetch(`https://api.notion.com/v1/databases/${databaseId}`, {
+      headers: notionHeaders(),
+    });
+    const data = (await response.json()) as {
+      properties?: Record<string, { type?: string; number?: { format?: string } }>;
+    };
+    if (!response.ok) return {};
+    const formats: Record<string, string> = {};
+    for (const [name, prop] of Object.entries(data.properties || {})) {
+      if (prop.type === "number" && prop.number?.format) formats[name] = prop.number.format;
+    }
+    return formats;
+  } catch {
+    return {};
+  }
+}
+
+async function loadSource(sourceId: string): Promise<{
+  pages: NotionPage[];
+  numberFormats: Record<string, string>;
+}> {
+  try {
+    const [pages, numberFormats] = await Promise.all([
+      queryDatabase(sourceId),
+      getDatabaseNumberFormats(sourceId),
+    ]);
+    return { pages, numberFormats };
   } catch (error) {
     if (!(error instanceof Error) || !isPageInsteadOfDatabaseError(error.message)) {
       throw error;
@@ -236,12 +262,17 @@ async function querySourceDatabase(sourceId: string): Promise<NotionPage[]> {
     );
   }
 
-  return queryDatabase(childDatabaseId);
+  const [pages, numberFormats] = await Promise.all([
+    queryDatabase(childDatabaseId),
+    getDatabaseNumberFormats(childDatabaseId),
+  ]);
+  return { pages, numberFormats };
 }
 
 export function mapNotionPaymentPage(
   page: NotionPage,
   kind: ReminderKind,
+  numberFormats: Record<string, string> = {},
 ): NotionPaymentItem | null {
   const properties = page.properties || {};
   const dueDate = getDate(properties, [
@@ -254,7 +285,12 @@ export function mapNotionPaymentPage(
     "Оплатити До",
     "Due date",
   ]);
-  const price = getNumber(properties, PRICE_PROPERTY_NAMES);
+  const parsedPrice = getPrice(properties, PRICE_PROPERTY_NAMES, numberFormats);
+  const priceFields = {
+    price: parsedPrice?.amount ?? null,
+    price_currency: parsedPrice?.currency ?? null,
+    price_unit: parsedPrice?.unit ?? null,
+  };
 
   const company =
     getText(properties, ["Назва компанії", "Company name", "Name", "Title"]) ||
@@ -269,7 +305,7 @@ export function mapNotionPaymentPage(
       company,
       target: domainFromEmails(emails),
       payFor: getText(properties, ["Метод оплаты", "Метод оплати", "Метод", "Method"]),
-      price,
+      ...priceFields,
       dueDate,
     };
   }
@@ -297,7 +333,7 @@ export function mapNotionPaymentPage(
         "Method",
         "Оплата",
       ]),
-      price,
+      ...priceFields,
       dueDate,
     };
   }
@@ -308,7 +344,7 @@ export function mapNotionPaymentPage(
     company,
     target: getText(properties, ["Phone"]),
     payFor: getText(properties, ["Метод оплаты", "Метод оплати", "Метод", "Method"]),
-    price,
+    ...priceFields,
     dueDate,
   };
 }
@@ -329,11 +365,13 @@ export async function fetchNotionPayments(): Promise<NotionPaymentItem[]> {
   const batches = await Promise.all(
     sources.map(async (source) => ({
       source,
-      pages: await querySourceDatabase(source.databaseId),
+      ...(await loadSource(source.databaseId)),
     })),
   );
 
   return batches
-    .flatMap(({ source, pages }) => pages.map((page) => mapNotionPaymentPage(page, source.kind)))
+    .flatMap(({ source, pages, numberFormats }) =>
+      pages.map((page) => mapNotionPaymentPage(page, source.kind, numberFormats)),
+    )
     .filter((item): item is NotionPaymentItem => Boolean(item));
 }

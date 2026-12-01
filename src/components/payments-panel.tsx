@@ -189,7 +189,9 @@ export function PaymentsPanel({ dueOnly = false, onChanged }: Props) {
                         </td>
                         <td>{item.target || "—"}</td>
                         <td>{item.pay_for || "—"}</td>
-                        <td className="whitespace-nowrap">{formatReminderPrice(item.price) || "—"}</td>
+                        <td className="whitespace-nowrap">
+                          {formatReminderPrice(item.price, item.price_currency, item.price_unit) || "—"}
+                        </td>
                         <td className="whitespace-nowrap">
                           {item.due_date ? formatDate(item.due_date) : "—"}
                           <div className="text-xs text-[var(--muted)]">

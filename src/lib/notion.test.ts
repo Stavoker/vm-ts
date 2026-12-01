@@ -26,6 +26,40 @@ describe("mapNotionPaymentPage", () => {
     });
   });
 
+  it("keeps USD from phone Price text instead of forcing euro", () => {
+    const item = mapNotionPaymentPage(
+      {
+        id: "11111111-2222-3333-4444-555555555555",
+        properties: {
+          Name: { type: "title", title: [{ plain_text: "Nexvoria LTD" }] },
+          Phone: { type: "phone_number", phone_number: "+447446622194" },
+          Price: { type: "rich_text", rich_text: [{ plain_text: "25 USD/мес" }] },
+        },
+      },
+      "phone",
+    );
+    expect(item).toMatchObject({
+      price: 25,
+      price_currency: "USD",
+      price_unit: "мес",
+    });
+  });
+
+  it("uses the Notion euro number format for numeric service prices", () => {
+    const item = mapNotionPaymentPage(
+      {
+        id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        properties: {
+          Title: { type: "title", title: [{ plain_text: "Simlunea" }] },
+          Ціна: { type: "number", number: 8 },
+        },
+      },
+      "service",
+      { Ціна: "euro" },
+    );
+    expect(item?.price_currency).toBe("EUR");
+  });
+
   it("parses euro amounts from formula or text price fields", () => {
     expect(
       mapNotionPaymentPage(
@@ -50,7 +84,7 @@ describe("mapNotionPaymentPage", () => {
           },
         },
         "phone",
-      )?.price,
-    ).toBe(19.4);
+      )?.price_currency,
+    ).toBe("EUR");
   });
 });

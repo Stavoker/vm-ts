@@ -1,6 +1,6 @@
 import { REMINDER_DAYS_BEFORE } from "@/lib/constants";
 import { fetchNotionPayments } from "@/lib/notion";
-import { formatReminderPrice } from "@/lib/reminders-client";
+import { formatReminderPrice } from "@/lib/reminder-price";
 import type {
   NotionPaymentItem,
   PaymentReminder,
@@ -49,7 +49,10 @@ function kindLabel(kind: PaymentReminder["kind"] | NotionPaymentItem["kind"]) {
 }
 
 export function buildReminderText(
-  item: Pick<PaymentReminder, "company" | "target" | "pay_for" | "price" | "due_date" | "kind">,
+  item: Pick<
+    PaymentReminder,
+    "company" | "target" | "pay_for" | "price" | "price_currency" | "price_unit" | "due_date" | "kind"
+  >,
   extra?: string,
 ) {
   const left = daysUntil(item.due_date);
@@ -61,7 +64,7 @@ export function buildReminderText(
         : left === 0
           ? "сегодня"
           : `просрочено на ${Math.abs(left)} дн.`;
-  const price = formatReminderPrice(item.price);
+  const price = formatReminderPrice(item.price, item.price_currency, item.price_unit);
 
   return [
     `💳 <b>Напоминание об оплате</b>`,
@@ -151,6 +154,8 @@ async function upsertFromNotion(items: NotionPaymentItem[]) {
       target: item.target,
       pay_for: item.payFor,
       price: item.price,
+      price_currency: item.price_currency,
+      price_unit: item.price_unit,
       due_date: item.dueDate,
       status: dateChanged ? ("pending" as const) : (prev?.status ?? ("pending" as const)),
       ...(dateChanged ? { last_notified_at: null, payed_at: null } : {}),
@@ -162,8 +167,18 @@ async function upsertFromNotion(items: NotionPaymentItem[]) {
     ignoreDuplicates: false,
   });
 
+  if (error && /price_currency|price_unit/i.test(error.message)) {
+    const withoutCurrency = rows.map(({ price_currency: _c, price_unit: _u, ...row }) => row);
+    const retry = await supabase.from("payment_reminders").upsert(withoutCurrency, {
+      onConflict: "notion_page_id",
+      ignoreDuplicates: false,
+    });
+    if (retry.error) throw new Error(retry.error.message);
+    return;
+  }
+
   if (error && /price/i.test(error.message)) {
-    const withoutPrice = rows.map(({ price: _price, ...row }) => row);
+    const withoutPrice = rows.map(({ price: _price, price_currency: _c, price_unit: _u, ...row }) => row);
     const retry = await supabase.from("payment_reminders").upsert(withoutPrice, {
       onConflict: "notion_page_id",
       ignoreDuplicates: false,
